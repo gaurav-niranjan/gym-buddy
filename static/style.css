@@ -1,0 +1,100 @@
+/* Gym Buddy look ("Volt"): black, lime accent, Bebas Neue headings, Manrope text.
+   Fonts are loaded in app.py; the floating specks come from background.js. */
+
+/* Colours. Gradio's dark-mode rule (":root .dark") sets its theme variables on
+   body too, so these need !important to win. */
+body {
+  --lime: #d4ff3a;
+  --lime-soft: #f4ffd1;
+  --panel-border: rgba(212, 255, 58, .16);
+  --display: 'Bebas Neue', 'Manrope', sans-serif;
+
+  --bg: #0a0a0a !important;   /* Gradio paints the page from --bg and --col */
+  --col: #e5e5e5 !important;
+  --body-background-fill: #0a0a0a !important;
+  --body-text-color: #e5e5e5 !important;
+  --body-text-color-subdued: #a3a3a3 !important;
+  --block-label-text-color: #a3a3a3 !important;
+  --block-background-fill: transparent !important;
+  --background-fill-primary: rgba(20, 20, 20, .85) !important;
+  --background-fill-secondary: #171717 !important;
+  --border-color-primary: #262626 !important;
+  --input-background-fill: #121212 !important;
+  --input-background-fill-focus: #141414 !important;
+  --input-border-color: #2b2b2b !important;
+  --input-border-color-focus: var(--lime) !important;
+  --input-placeholder-color: #6b6b6b !important;
+  --button-primary-background-fill: var(--lime) !important;
+  --button-primary-background-fill-hover: #e4ff7a !important;
+  --button-primary-text-color: #0a0a0a !important;
+  --button-primary-border-color: transparent !important;
+  --button-secondary-background-fill: transparent !important;
+  --button-secondary-background-fill-hover: rgba(212, 255, 58, .1) !important;
+  --button-secondary-text-color: var(--lime) !important;
+  --button-secondary-border-color: rgba(212, 255, 58, .5) !important;
+  --color-accent: var(--lime) !important;
+
+  /* Gradio's page also colours body from a prefers-color-scheme rule. */
+  background: #0a0a0a !important;
+  color: #e5e5e5 !important;
+}
+
+/* Background: lime glow and a slowly panning dot grid, under the specks canvas. */
+gradio-app { position: relative; z-index: 1; background: transparent !important; }
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(60vw 32vw at 50% -6%, rgba(212, 255, 58, .14), transparent 70%) no-repeat,
+    radial-gradient(rgba(255, 255, 255, .10) 1.2px, transparent 1.6px);
+  background-size: 100% 100%, 26px 26px;
+  -webkit-mask-image: linear-gradient(to bottom, #000, rgba(0, 0, 0, .35));
+          mask-image: linear-gradient(to bottom, #000, rgba(0, 0, 0, .35));
+  animation: grid-pan 18s linear infinite;
+}
+@keyframes grid-pan { to { background-position: 0 0, 26px 26px; } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+#bg-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; }
+
+/* Layout */
+.gradio-container { max-width: 780px !important; margin: 0 auto !important; padding: 72px 20px 48px !important; }
+
+/* Hero */
+#hero { margin-bottom: 14px; }
+#hero .eyebrow, #report-bar .label {
+  font-size: 12px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--lime);
+}
+#hero .eyebrow { margin: 0 0 14px; }
+#hero .sub { margin: 0; font-size: 17px; line-height: 1.5; color: #a3a3a3; }
+#status { color: var(--body-text-color-subdued); }
+
+/* Headings. Use background-image, not the background shorthand: Chrome drops a
+   shorthand that uses var() when background-clip follows it. */
+#hero h1, #report h1, #report h2, #report h3 {
+  font-family: var(--display); font-weight: 400; letter-spacing: .015em; text-transform: uppercase;
+}
+#hero h1, #report h1 {
+  width: fit-content;
+  background-image: linear-gradient(90deg, var(--lime), var(--lime-soft));
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+}
+#hero h1 { margin: 0 0 12px; font-size: 68px; line-height: .95; }
+#report h1 { font-size: 48px; line-height: 1.1; }
+#report h2 { margin-top: 1.6em; font-size: 30px; color: var(--lime); }
+#report h3 { color: #fafafa; }
+
+/* Report card */
+#report-card {
+  margin-top: 18px; padding: 30px 34px;
+  border: 1px solid var(--panel-border); border-radius: 20px;
+  background: rgba(14, 14, 14, .88);
+  box-shadow: 0 0 80px -36px rgba(212, 255, 58, .45);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+}
+#report-bar { align-items: center; padding-bottom: 16px; margin-bottom: 6px; border-bottom: 1px solid var(--panel-border); }
+#report strong { color: #fafafa; }
+#report li::marker { color: var(--lime); }
+#report table { font-variant-numeric: tabular-nums; border-collapse: collapse; }
+#report th, #report td { border: 1px solid var(--panel-border) !important; }
+#report th { background: rgba(212, 255, 58, .08); color: var(--lime); }

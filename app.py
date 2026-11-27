@@ -1,0 +1,140 @@
+"""Gym Buddy web app: ask a question about your training, get a fact-checked report.
+
+Run from the project root (Docker must be running for the analyst's sandbox):
+    uv run app.py
+"""
+
+import logging
+import shutil
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+import gradio as gr
+
+from gym_buddy.agent import generate_report
+
+logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s: %(message)s")
+logging.getLogger("gym_buddy").setLevel(logging.INFO)
+
+EXAMPLES = [
+    "How have my workouts been in the last 2 months compared to the rest of this year?",
+    "Give me a weekly review of last week compared with the week before.",
+    "Which muscle groups have I trained least this month?",
+]
+
+HERO = """
+<div id="hero">
+  <p class="eyebrow">Gym Buddy</p>
+  <h1>Ask about your training</h1>
+  <p class="sub">Every number comes from your workout log and is fact-checked before you see it.</p>
+</div>
+"""
+
+# The look lives in static/: colours and layout in style.css, the floating
+# specks in background.js.
+STATIC = Path(__file__).parent / "static"
+
+HEAD = (
+    '<link rel="preconnect" href="https://fonts.googleapis.com">'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
+    'family=Bebas+Neue&family=Manrope:wght@400;500;600;700;800&display=swap">'
+    f"<script>{(STATIC / 'background.js').read_text()}</script>"
+)
+
+# Font() names Manrope without loading it (the link above does). A bare string
+# first in the list crashes launch() in Gradio 6.
+THEME = gr.themes.Base(
+    radius_size="lg",
+    font=[gr.themes.Font("Manrope"), "ui-sans-serif", "system-ui", "sans-serif"],
+)
+
+
+def save_for_download(report: Path) -> str:
+    """Copy the report to a temp file with a readable name.
+
+    The next run empties the sandbox, so the download must not point into it.
+    """
+    folder = Path(tempfile.mkdtemp(prefix="gym-buddy-"))
+    target = folder / f"gym-report-{datetime.now():%Y-%m-%d-%H%M}.md"
+    shutil.copy(report, target)
+    return str(target)
+
+
+with gr.Blocks(title="Gym Buddy") as demo:
+    gr.HTML(HERO)
+    question = gr.Textbox(
+        show_label=False,
+        placeholder="e.g. How has my training changed over the last two months?",
+        lines=1,
+        max_lines=5,
+        autofocus=True,
+        container=False,
+    )
+    generate = gr.Button("Generate report", variant="primary")
+    gr.Examples(EXAMPLES, inputs=question, label="Try one")
+
+    status = gr.Markdown(visible=False, elem_id="status")
+    with gr.Column(visible=False, elem_id="report-card") as card:
+        with gr.Row(elem_id="report-bar"):
+            gr.HTML('<span class="label">Report</span>')
+            download = gr.DownloadButton(
+                "Download .md", size="sm", variant="secondary", scale=0, min_width=150
+            )
+        report = gr.Markdown(elem_id="report")
+
+    async def run(text: str):
+        if not text.strip():
+            raise gr.Error("Type a question about your training first.")
+
+        yield {
+            status: gr.Markdown("Crunching your numbers. This usually takes a few minutes.", visible=True),
+            card: gr.Column(visible=False),
+            report: gr.Markdown(),
+            download: gr.DownloadButton(visible=False),
+            generate: gr.Button("Working…", interactive=False),
+        }
+
+        try:
+            reply, report_path = await generate_report(text)
+        except Exception as error:
+            logging.exception("Report run failed")
+            yield {
+                status: gr.Markdown(f"**Something went wrong:** {error}", visible=True),
+                card: gr.Column(visible=False),
+                report: gr.Markdown(),
+                download: gr.DownloadButton(visible=False),
+                generate: gr.Button("Generate report", interactive=True),
+            }
+            return
+
+        # No report means the agent answered in chat instead (e.g. it asked a
+        # clarifying question). Show that reply, with nothing to download.
+        if report_path is None:
+            body, file = reply, None
+        else:
+            body, file = report_path.read_text(), save_for_download(report_path)
+
+        yield {
+            status: gr.Markdown(visible=False),
+            card: gr.Column(visible=True),
+            report: gr.Markdown(body),
+            download: gr.DownloadButton(value=file, visible=file is not None),
+            generate: gr.Button("Generate report", interactive=True),
+        }
+
+    # Runs share the sandbox's output/ folder, so only one may run at a time.
+    # Both triggers are one event, so they share that limit.
+    gr.on(
+        triggers=[generate.click, question.submit],
+        fn=run,
+        inputs=question,
+        outputs=[status, card, report, download, generate],
+        concurrency_limit=1,
+        show_progress="minimal",
+    )
+
+
+if __name__ == "__main__":
+    demo.launch(theme=THEME, css_paths=STATIC / "style.css", head=HEAD, footer_links=[])

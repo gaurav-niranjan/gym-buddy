@@ -1,0 +1,222 @@
+<div align="center">
+
+# 🏋️ Gym Buddy
+
+**Ask questions about your training. Get a fact-checked report back.**
+
+An AI agent that reads your workout history from the [Strong](https://www.strong.app/) app<br>
+and turns it into clear, honest insights about how your training is going.
+
+![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-agents-1C3C3C?logo=langchain&logoColor=white)
+![Gradio](https://img.shields.io/badge/UI-Gradio-F97316?logo=gradio&logoColor=white)
+![Docker](https://img.shields.io/badge/sandbox-Docker-2496ED?logo=docker&logoColor=white)
+
+</div>
+
+---
+
+## ✨ What it does
+
+You log your sets in Strong. Gym Buddy reads them and answers questions like:
+
+> *"How have my workouts been in the last 2 months compared to the rest of this year?"*
+> *"Give me a weekly review of last week compared with the week before."*
+> *"Which muscle groups have I trained least this month?"*
+
+The answer comes back as a Markdown report you can read in the browser or download.
+
+The rule behind it is simple: **the language model never does maths in its head.** Every number is computed by real Python code running over your data, and every sentence in the report is checked against those numbers before you see it.
+
+---
+
+## 🔄 How it works
+
+```mermaid
+flowchart LR
+    subgraph Phone["📱 Your phone"]
+        Strong["Strong app"]
+    end
+
+    subgraph App["💻 Gym Buddy"]
+        UI["Gradio web app"]
+        Writer["✍️ Writer agent"]
+        Analyst["📊 Analyst agent"]
+        Checker["🔍 Checker"]
+    end
+
+    subgraph Box["🐳 Docker sandbox (offline)"]
+        CSV[("strong_workouts.csv")]
+        Code["analysis code"]
+        Facts[("facts.json")]
+    end
+
+    Strong -- "export CSV" --> CSV
+    You(("🙋 You")) -- "question" --> UI
+    UI --> Writer
+    Writer -- "1 · ask for metrics<br/>with exact dates" --> Analyst
+    Analyst -- "2 · writes & runs" --> Code
+    CSV --> Code
+    Code --> Facts
+    Facts -- "3 · verified numbers" --> Writer
+    Writer -- "4 · draft report" --> Checker
+    Checker -- "5 · issues found → fix" --> Writer
+    Checker -- "all clear" --> UI
+    UI -- "📄 report" --> You
+```
+
+### The flow, step by step
+
+| Step | Who | What happens |
+|:---:|---|---|
+| **0** | **You** | Export your workouts from Strong as a CSV and drop it into the sandbox's `data/` folder. |
+| **1** | **Writer** | Reads your question, works out the exact date ranges and which metrics it needs, and asks the analyst for them. |
+| **2** | **Analyst** | Writes Python (pandas) against your CSV and runs it inside a locked-down Docker container. It saves only numbers to `facts.json`: no opinions, no advice. |
+| **3** | **Writer** | Writes the report using *only* those facts: comparisons, trends, PRs, muscle-group balance, and coaching notes tailored to your profile. |
+| **4** | **Checker** | Reads the report next to the facts and flags any sentence that doesn't match, such as a wrong direction ("rose" vs "fell"), a bad count, or a claim with no fact behind it. |
+| **5** | **Writer** | Fixes only the flagged sentences. The final report appears in the app, ready to download. |
+
+---
+
+## 🧠 The three roles
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### ✍️ Writer
+The fitness coach. Knows your goals from `personal_profile.md` and turns verified facts into a readable report.
+
+**Can't:** compute or guess any number.
+
+</td>
+<td width="33%" valign="top">
+
+### 📊 Analyst
+The data person. Knows the CSV layout from `data_profile.md`, maps exercises to muscle groups, and writes code to get the numbers.
+
+**Can't:** write conclusions or advice.
+
+</td>
+<td width="33%" valign="top">
+
+### 🔍 Checker
+The fact-checker. Compares every claim in the draft against the facts and the profile.
+
+**Can't:** edit anything. It only reports problems.
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🛡️ Built-in guardrails
+
+- **Numbers come from code.** Percent changes, directions (`up` / `down` / `same`) and counts are precomputed, so the writer only has to quote them.
+- **Fair comparisons.** Periods of different lengths are compared per week. PRs are compared against an equal-length window. Weights are compared per exercise, never averaged across exercises.
+- **Assisted machines handled.** More weight on an assisted pull-up means *more help*, so it is never counted as a new best.
+- **Sandboxed execution.** Analysis code runs in Docker with no network, 512 MB of memory, 1 CPU and a 55-second timeout. Your raw data is mounted read-only.
+- **Clean slate each run.** Old code and output are wiped before every question, so nothing stale leaks into a new report.
+
+---
+
+## 🚀 Getting started
+
+### 1. Export your data from Strong
+
+In the Strong app, go to **Settings → Export Strong Data**, choose **CSV**, and save the file as:
+
+```
+src/gym_buddy/sandbox/data/strong_workouts.csv
+```
+
+The expected columns are:
+
+```
+Date, Workout Name, Duration, Exercise Name, Set Order, Weight, Reps, Distance, Seconds, RPE
+```
+
+### 2. Tell it about yourself
+
+Edit `src/gym_buddy/sandbox/data/personal_profile.md` with your name, age, how often you train and what you're working towards. The writer uses this to make the advice personal.
+
+### 3. Install
+
+Requires **Python 3.13**, **[uv](https://docs.astral.sh/uv/)** and **Docker**.
+
+```bash
+uv sync
+```
+
+### 4. Build the sandbox image
+
+```bash
+docker build -t gym-sandbox docker/
+```
+
+### 5. Add your API keys
+
+Create a `.env` file in the project root:
+
+```env
+DEEPSEEK_API_KEY=your-key
+SERPER_API_KEY=your-key
+```
+
+### 6. Run it
+
+Make sure Docker is running, then:
+
+```bash
+uv run app.py
+```
+
+Open the local URL Gradio prints, ask a question, and wait a few minutes while the agents crunch your numbers.
+
+> [!NOTE]
+> `SANDBOX_DIR` in `src/gym_buddy/tools/sandbox_tools.py` is an absolute path. Update it if you clone the project somewhere else.
+
+---
+
+## 📁 Project structure
+
+```
+gym_buddy/
+├── app.py                        # Gradio web UI
+├── docker/
+│   ├── Dockerfile                # Sandbox image (python:3.13-slim, non-root user)
+│   └── requirements.txt          # pandas, numpy, scipy, matplotlib…
+├── static/                       # UI styling and background animation
+└── src/gym_buddy/
+    ├── agent.py                  # Writer, analyst and checker, plus the report flow
+    ├── tools/
+    │   └── sandbox_tools.py      # File and Docker tools the agents use
+    └── sandbox/                  # The agents' workspace
+        ├── data/                 # 🔒 Read-only inputs
+        │   ├── strong_workouts.csv
+        │   ├── data_profile.md       # Describes the CSV so the analyst skips exploring it
+        │   ├── personal_profile.md   # Who you are and your goals
+        │   └── muscle_groups.py      # Muscle groups and push/pull/legs regions
+        ├── muscle_map.json       # Exercise → primary/secondary muscles
+        ├── code/                 # Analysis scripts (reset every run)
+        └── output/               # facts.json and report.md (reset every run)
+```
+
+---
+
+## 🧰 Tech stack
+
+| Layer | Tool |
+|---|---|
+| Agents | LangChain `create_agent` and LangGraph checkpointing |
+| Model | DeepSeek |
+| Analysis | pandas inside a Docker container |
+| UI | Gradio |
+| Packaging | uv |
+
+---
+
+<div align="center">
+<sub>Log your lifts. Ask your questions. Trust the numbers. 💪</sub>
+</div>

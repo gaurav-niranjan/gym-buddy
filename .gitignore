@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.vscode/
+
+src/gym_buddy/sandbox/code
+src/gym_buddy/sandbox/output
+
+#traces
+traces
+
+# Virtual environments
+.venv
+
+#Environment variables
+.env
