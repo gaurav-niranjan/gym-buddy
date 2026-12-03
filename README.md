@@ -194,13 +194,18 @@ Interactive docs are at `http://localhost:8000/docs`.
 
 A report takes minutes, so poll `GET /reports/{id}` every few seconds. Each user can have one report in progress and a daily allowance (failed reports don't count).
 
-> [!WARNING]
-> Until Clerk is added, the API trusts an `X-User-Id` header, so anyone can act as anyone. Don't deploy it like this.
+Users sign in with [Clerk](https://clerk.com). Every request except `/health` needs `Authorization: Bearer <Clerk session token>`; the frontend gets one with `getToken()`. The API checks the token's signature, expiry and `azp` (which must be one of `GYM_BUDDY_FRONTEND_ORIGINS`), and uses its `sub` claim as the user id. Add the keys from the Clerk dashboard to `.env`:
+
+```env
+CLERK_SECRET_KEY=sk_test_...
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+```
 
 Settings, all optional, in `.env`:
 
 | Variable | Default | |
 |---|---|---|
+| `GYM_BUDDY_FRONTEND_ORIGINS` | `http://localhost:3000` | Comma-separated sites allowed to call the API (token `azp` check and CORS). Add your Vercel URL when you deploy. |
 | `GYM_BUDDY_STORAGE_DIR` | `storage/` | Database and uploaded CSVs. Back it up. |
 | `GYM_BUDDY_RUNS_DIR` | `runs/` | Temporary run folders. Docker must be able to mount it. |
 | `GYM_BUDDY_MAX_PARALLEL_RUNS` | `4` | Reports running at once; the rest wait in a queue. |
@@ -235,6 +240,7 @@ gym_buddy/
 └── src/gym_buddy/
     ├── agent.py                  # Writer, analyst and checker, plus the report flow
     ├── server.py                 # FastAPI app: uploads, report queue, polling
+    ├── auth.py                   # Verifies Clerk session tokens
     ├── db.py                     # SQLite: profiles and reports
     ├── assets/                   # Shared by every run, never written to
     │   ├── data_profile.md       # Describes the CSV so the analyst skips exploring it

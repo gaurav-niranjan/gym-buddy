@@ -15,17 +15,18 @@ import csv
 import io
 import logging
 import os
-import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, HTTPException, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
 from gym_buddy.agent import generate_report, remove_leftover_workspaces
+from gym_buddy.auth import FRONTEND_ORIGINS, current_user
 from gym_buddy.db import Database, LimitReached
 
 load_dotenv()
@@ -56,25 +57,8 @@ def csv_path(user_id: str) -> Path:
     return STORAGE_DIR / "users" / user_id / "strong_workouts.csv"
 
 
-# ---------------------------------------------------------------------------
-# Auth
-# ---------------------------------------------------------------------------
-
-USER_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
-
-
-def current_user(x_user_id: Annotated[str, Header()]) -> str:
-    """
-    PLACEHOLDER until Clerk is added: trusts the X-User-Id header, so anyone
-    can act as any user. Never deploy this.
-
-    The id is also used as a folder name, so it must be a plain token.
-    """
-    if not USER_ID_PATTERN.fullmatch(x_user_id):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid user id.")
-    return x_user_id
-
-
+# The signed-in user's Clerk id. Endpoints that take `user: User` reject
+# requests without a valid session token before they run (see auth.py).
 User = Annotated[str, Depends(current_user)]
 
 
@@ -149,6 +133,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Gym Buddy", lifespan=lifespan)
+
+# Browsers block a page from calling an API on another domain unless the API
+# allows that page's origin. The frontend sends its token in a header, not a
+# cookie, so credentials (cookies) stay off.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_methods=["GET", "POST", "PUT"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
 # ---------------------------------------------------------------------------
