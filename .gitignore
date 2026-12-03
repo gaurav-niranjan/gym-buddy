@@ -10,6 +10,9 @@ wheels/
 # Per-run agent workspaces
 runs/
 
+# API database and uploaded user data
+storage/
+
 .DS_Store
 
 #traces

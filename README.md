@@ -173,6 +173,41 @@ uv run app.py
 
 Open the local URL Gradio prints, ask a question, and wait a few minutes while the agents crunch your numbers.
 
+### 7. Or run the API
+
+The HTTP API is what the web frontend will use. Each user uploads their own Strong export:
+
+```bash
+uv run uvicorn gym_buddy.server:app --reload
+```
+
+Interactive docs are at `http://localhost:8000/docs`.
+
+| Endpoint | Does |
+|---|---|
+| `GET /me` | Whether the user has uploaded data, and their profile text |
+| `PUT /me/workout-data` | Upload or replace their Strong CSV (form field `file`, max 10 MB) |
+| `PUT /me/profile` | Save `{"profile_text": "..."}` |
+| `POST /reports` | Queue `{"question": "..."}`; returns `202` with the report's `id` |
+| `GET /reports/{id}` | Status (`queued`, `running`, `done`, `failed`) and, when done, `report_md` |
+| `GET /reports` | The user's recent reports, newest first |
+
+A report takes minutes, so poll `GET /reports/{id}` every few seconds. Each user can have one report in progress and a daily allowance (failed reports don't count).
+
+> [!WARNING]
+> Until Clerk is added, the API trusts an `X-User-Id` header, so anyone can act as anyone. Don't deploy it like this.
+
+Settings, all optional, in `.env`:
+
+| Variable | Default | |
+|---|---|---|
+| `GYM_BUDDY_STORAGE_DIR` | `storage/` | Database and uploaded CSVs. Back it up. |
+| `GYM_BUDDY_RUNS_DIR` | `runs/` | Temporary run folders. Docker must be able to mount it. |
+| `GYM_BUDDY_MAX_PARALLEL_RUNS` | `4` | Reports running at once; the rest wait in a queue. |
+| `GYM_BUDDY_DAILY_REPORT_LIMIT` | `10` | Reports per user per day (UTC). |
+
+Run a single server process (no `--workers`): the queue and the clean-up at startup assume one process runs every report.
+
 > [!NOTE]
 > Each run works in its own folder under `runs/`, which is deleted when the run ends. Set `GYM_BUDDY_RUNS_DIR` in `.env` to put run folders somewhere else; Docker must be able to mount that path.
 
@@ -190,6 +225,7 @@ gym_buddy/
 ├── sample_data/                  # Example user data the Gradio app uses
 │   ├── strong_workouts.csv
 │   └── personal_profile.md       # Who you are and your goals
+├── storage/                      # API database and uploaded CSVs (git-ignored)
 ├── runs/                         # One temporary workspace per run (git-ignored)
 │   └── <run id>/
 │       ├── data/                 # 🔒 Read-only: the user's CSV + muscle_groups.py
@@ -198,6 +234,8 @@ gym_buddy/
 │       └── output/               # facts.json and report.md
 └── src/gym_buddy/
     ├── agent.py                  # Writer, analyst and checker, plus the report flow
+    ├── server.py                 # FastAPI app: uploads, report queue, polling
+    ├── db.py                     # SQLite: profiles and reports
     ├── assets/                   # Shared by every run, never written to
     │   ├── data_profile.md       # Describes the CSV so the analyst skips exploring it
     │   ├── muscle_groups.py      # Muscle groups and push/pull/legs regions

@@ -10,6 +10,7 @@ Each run works in its own folder under RUNS_DIR, so runs can go in parallel.
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import uuid
@@ -120,6 +121,23 @@ def create_workspace(csv_path: Path) -> Path:
     shutil.copy(ASSETS_DIR / "muscle_groups.py", workspace / "data")
     shutil.copy(ASSETS_DIR / "muscle_map.json", workspace)
     return workspace
+
+
+def remove_leftover_workspaces() -> int:
+    """
+    Delete run folders left behind by a crash. Returns how many.
+
+    Call only when no run is in progress, e.g. at server start. Only deletes
+    folders named like a run id, in case RUNS_DIR points somewhere shared.
+    """
+    if not RUNS_DIR.is_dir():
+        return 0
+    removed = 0
+    for folder in RUNS_DIR.iterdir():
+        if folder.is_dir() and re.fullmatch(r"[0-9a-f]{32}", folder.name):
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 1
+    return removed
 
 
 def log_new_machines(workspace: Path) -> None:
