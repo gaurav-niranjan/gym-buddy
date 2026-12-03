@@ -2,43 +2,45 @@
 
 An analyst agent computes verified numbers from the workout log, a writer agent
 turns them into a report, and a checker compares the report with the facts.
-generate_report() runs the whole flow for one question.
+generate_report() runs the whole flow for one question about one user's data.
+
+Each run works in its own folder under RUNS_DIR, so runs can go in parallel.
 """
 
 import json
 import logging
+import os
 import shutil
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-
-# Load .env before importing the sandbox tools: that module builds a Serper
-# client at import time, which needs SERPER_API_KEY.
-load_dotenv()
-
 from langchain.agents import create_agent
 from langchain.agents.middleware import TodoListMiddleware
 from langchain.chat_models import init_chat_model
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from gym_buddy.tools.sandbox_tools import (
-    SANDBOX_DIR,
-    edit_sandbox_file,
-    sandbox_tool_list,
-    write_sandbox_file,
-)
+from gym_buddy.tools.sandbox_tools import make_sandbox_tools
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 MODEL = "deepseek:deepseek-flash"
 REPORT_FILE = "output/report.md"
-FACTS_FILE = SANDBOX_DIR / "output" / "facts.json"
+FACTS_FILE = "output/facts.json"
 
-DATA_PROFILE = (SANDBOX_DIR / "data" / "data_profile.md").read_text()
-PERSONAL_PROFILE = (SANDBOX_DIR / "data" / "personal_profile.md").read_text()
+# Files every run shares: shipped with the package, never written to.
+ASSETS_DIR = Path(__file__).parent / "assets"
+# Where run folders are made. Docker must be able to mount it.
+RUNS_DIR = Path(
+    os.environ.get("GYM_BUDDY_RUNS_DIR", Path(__file__).resolve().parents[2] / "runs")
+).resolve()
+
+DATA_PROFILE = (ASSETS_DIR / "data_profile.md").read_text()
 
 
 # ---------------------------------------------------------------------------
@@ -46,13 +48,13 @@ PERSONAL_PROFILE = (SANDBOX_DIR / "data" / "personal_profile.md").read_text()
 # ---------------------------------------------------------------------------
 
 
-def writer_prompt(today: str) -> str:
+def writer_prompt(today: str, personal_profile: str) -> str:
     return f"""
 You are a fitness specialist. You have expertise in analyzing workout data and providing insights to help users achieve their fitness goals.
 
 About the user:
 <personal_profile>
-{PERSONAL_PROFILE}
+{personal_profile}
 </personal_profile>
 
 Get every number from the compute_workout_facts tool. Ask it only for the metrics your report will use, and keep that list short.
@@ -98,26 +100,72 @@ If everything matches, reply with exactly: NONE"""
 
 
 # ---------------------------------------------------------------------------
+# Workspace
+# ---------------------------------------------------------------------------
+
+
+def create_workspace(csv_path: Path) -> Path:
+    """
+    Make a fresh folder for one run:
+        data/strong_workouts.csv   the user's workout log (read-only to the agents)
+        data/muscle_groups.py      shared helper (read-only)
+        muscle_map.json            a copy of the shared map, which the analyst may extend
+        code/, output/             empty
+    """
+    workspace = RUNS_DIR / uuid.uuid4().hex
+    (workspace / "data").mkdir(parents=True)
+    (workspace / "code").mkdir()
+    (workspace / "output").mkdir()
+    shutil.copy(csv_path, workspace / "data" / "strong_workouts.csv")
+    shutil.copy(ASSETS_DIR / "muscle_groups.py", workspace / "data")
+    shutil.copy(ASSETS_DIR / "muscle_map.json", workspace)
+    return workspace
+
+
+def log_new_machines(workspace: Path) -> None:
+    """
+    Log machines the analyst added to this run's muscle map.
+
+    The run's copy is deleted afterwards, so additions are not kept. Add the
+    useful ones to assets/muscle_map.json by hand.
+    """
+    base = json.loads((ASSETS_DIR / "muscle_map.json").read_text())
+    try:
+        run_map = json.loads((workspace / "muscle_map.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return
+    added = {name: groups for name, groups in run_map.items() if name not in base}
+    if added:
+        logger.info("Analyst mapped new machines (not saved):\n%s", json.dumps(added, indent=2))
+
+
+# ---------------------------------------------------------------------------
 # Agents
 # ---------------------------------------------------------------------------
 
 
-def build_writer(run_facts: list[str]):
+def build_writer(workspace: Path, personal_profile: str, run_facts: list[str]):
     """
-    Build a fresh analyst and writer for one run.
+    Build a fresh analyst and writer for one run, working in `workspace`.
 
     Built per run so "today" in the prompts stays current in a long-running
     app, and so old conversations don't pile up in the checkpointer.
     Every facts JSON the analyst returns is appended to run_facts.
     """
     today = f"{datetime.now():%A %d %B %Y}"
+    tools = make_sandbox_tools(workspace)
+    facts_file = workspace / FACTS_FILE
 
     analyst = create_agent(
         model=MODEL,
-        tools=sandbox_tool_list,
+        tools=list(tools.values()),
         system_prompt=analyst_prompt(today),
         middleware=[TodoListMiddleware()],
     )
+
+    # The writer can ask for several tool calls at once, and LangChain runs sync
+    # tools on parallel threads. Analyst calls share facts.json, so take turns.
+    analyst_lock = threading.Lock()
 
     @tool
     def compute_workout_facts(task: str) -> str:
@@ -147,21 +195,22 @@ def build_writer(run_facts: list[str]):
         Args:
             task: What to compute, with exact dates and the list of metrics.
         """
-        FACTS_FILE.unlink(missing_ok=True)  # never return a previous call's facts
-        result = analyst.invoke({"messages": [{"role": "user", "content": task}]})
-        if not FACTS_FILE.exists():
-            return "The analyst did not save output/facts.json. Its reply:\n" + result["messages"][-1].content
+        with analyst_lock:
+            facts_file.unlink(missing_ok=True)  # never return a previous call's facts
+            result = analyst.invoke({"messages": [{"role": "user", "content": task}]})
+            if not facts_file.exists():
+                return "The analyst did not save output/facts.json. Its reply:\n" + result["messages"][-1].content
 
-        # Compact JSON uses fewer tokens than the indented file.
-        facts = json.dumps(json.loads(FACTS_FILE.read_text()), separators=(",", ":"))
-        FACTS_FILE.unlink()
-        run_facts.append(facts)
-        return facts
+            # Compact JSON uses fewer tokens than the indented file.
+            facts = json.dumps(json.loads(facts_file.read_text()), separators=(",", ":"))
+            facts_file.unlink()
+            run_facts.append(facts)
+            return facts
 
     return create_agent(
         model=MODEL,
-        tools=[compute_workout_facts, write_sandbox_file, edit_sandbox_file],
-        system_prompt=writer_prompt(today),
+        tools=[compute_workout_facts, tools["write_sandbox_file"], tools["edit_sandbox_file"]],
+        system_prompt=writer_prompt(today, personal_profile),
         checkpointer=InMemorySaver(),
     )
 
@@ -169,13 +218,12 @@ def build_writer(run_facts: list[str]):
 checker = init_chat_model(MODEL)
 
 
-async def check_report(report_file: str, run_facts: list[str]) -> str:
-    report = (SANDBOX_DIR / report_file).read_text()
+async def check_report(report: str, personal_profile: str, run_facts: list[str]) -> str:
     facts = "\n".join(run_facts)
     reply = await checker.ainvoke([
         {"role": "system", "content": CHECKER_PROMPT},
         {"role": "user", "content": (
-            f"<personal_profile>\n{PERSONAL_PROFILE}\n</personal_profile>\n\n"
+            f"<personal_profile>\n{personal_profile}\n</personal_profile>\n\n"
             f"<facts>\n{facts}\n</facts>\n\n"
             f"<report>\n{report}\n</report>"
         )},
@@ -183,49 +231,53 @@ async def check_report(report_file: str, run_facts: list[str]) -> str:
     return reply.content.strip()
 
 
-async def ask(worker, message: str, run_facts: list[str], report_file: str | None = None) -> str:
-    # New thread per run, so old runs don't leak into this one.
-    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    result = await worker.ainvoke({"messages": [{"role": "user", "content": message}]}, config=config)
-    reply = result["messages"][-1].content
-
-    # One check, then at most one fix.
-    if report_file and (SANDBOX_DIR / report_file).exists() and run_facts:
-        issues = await check_report(report_file, run_facts)
-        logger.info("Checker:\n%s", issues)
-        if issues.rstrip(".").upper() != "NONE":
-            fix = (f"A checker compared {report_file} with the facts and found these problems:\n{issues}\n\n"
-                   f"Fix them in {report_file} with edit_sandbox_file. Change only the wrong sentences.")
-            result = await worker.ainvoke({"messages": [{"role": "user", "content": fix}]}, config=config)
-            reply = result["messages"][-1].content
-    return reply
-
-
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 
-def reset_workspace() -> None:
-    """Empty code/ and output/ so nothing from an earlier run is reused."""
-    for name in ("code", "output"):
-        folder = SANDBOX_DIR / name
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
-
-
-async def generate_report(question: str) -> tuple[str, Path | None]:
+async def generate_report(
+    question: str,
+    csv_path: str | Path,
+    personal_profile: str,
+    keep_workspace: bool = False,
+) -> tuple[str, str | None]:
     """
-    Answer a question about the user's workouts with a fact-checked report.
+    Answer a question about one user's workouts with a fact-checked report.
 
-    Returns the writer's final reply and the path of the saved report, or None
-    if no report was written. Runs share the sandbox, so run one at a time.
+    csv_path is the user's Strong export; personal_profile is their "about me"
+    text. Returns the writer's final reply and the report's markdown, or None
+    if no report was written.
+
+    The run's folder is deleted at the end. Pass keep_workspace=True to keep it
+    (the analyst's code and output) for debugging.
     """
-    reset_workspace()
-    run_facts: list[str] = []
-    worker = build_writer(run_facts)
-    message = f"{question.strip()}\n\nWrite your answer as a report and save it in {REPORT_FILE}."
-    reply = await ask(worker, message, run_facts, report_file=REPORT_FILE)
+    workspace = create_workspace(Path(csv_path))
+    try:
+        run_facts: list[str] = []
+        worker = build_writer(workspace, personal_profile, run_facts)
+        config = {"configurable": {"thread_id": workspace.name}}
+        message = f"{question.strip()}\n\nWrite your answer as a report and save it in {REPORT_FILE}."
 
-    report = SANDBOX_DIR / REPORT_FILE
-    return reply, report if report.exists() else None
+        result = await worker.ainvoke({"messages": [{"role": "user", "content": message}]}, config=config)
+        reply = result["messages"][-1].content
+
+        # One check, then at most one fix.
+        report_path = workspace / REPORT_FILE
+        if report_path.exists() and run_facts:
+            issues = await check_report(report_path.read_text(), personal_profile, run_facts)
+            logger.info("Checker:\n%s", issues)
+            if issues.rstrip(".").upper() != "NONE":
+                fix = (f"A checker compared {REPORT_FILE} with the facts and found these problems:\n{issues}\n\n"
+                       f"Fix them in {REPORT_FILE} with edit_sandbox_file. Change only the wrong sentences.")
+                result = await worker.ainvoke({"messages": [{"role": "user", "content": fix}]}, config=config)
+                reply = result["messages"][-1].content
+
+        log_new_machines(workspace)
+        report = report_path.read_text() if report_path.exists() else None
+        return reply, report
+    finally:
+        if keep_workspace:
+            logger.info("Kept workspace %s", workspace)
+        else:
+            shutil.rmtree(workspace, ignore_errors=True)

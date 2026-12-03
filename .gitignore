@@ -7,8 +7,10 @@ wheels/
 *.egg-info
 .vscode/
 
-src/gym_buddy/sandbox/code
-src/gym_buddy/sandbox/output
+# Per-run agent workspaces
+runs/
+
+.DS_Store
 
 #traces
 traces

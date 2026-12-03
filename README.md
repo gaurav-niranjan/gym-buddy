@@ -69,7 +69,7 @@ flowchart LR
 
 | Step | Who | What happens |
 |:---:|---|---|
-| **0** | **You** | Export your workouts from Strong as a CSV and drop it into the sandbox's `data/` folder. |
+| **0** | **You** | Export your workouts from Strong as a CSV. Each run copies it into its own fresh workspace folder. |
 | **1** | **Writer** | Reads your question, works out the exact date ranges and which metrics it needs, and asks the analyst for them. |
 | **2** | **Analyst** | Writes Python (pandas) against your CSV and runs it inside a locked-down Docker container. It saves only numbers to `facts.json`: no opinions, no advice. |
 | **3** | **Writer** | Writes the report using *only* those facts: comparisons, trends, PRs, muscle-group balance, and coaching notes tailored to your profile. |
@@ -128,7 +128,7 @@ The fact-checker. Compares every claim in the draft against the facts and the pr
 In the Strong app, go to **Settings → Export Strong Data**, choose **CSV**, and save the file as:
 
 ```
-src/gym_buddy/sandbox/data/strong_workouts.csv
+sample_data/strong_workouts.csv
 ```
 
 The expected columns are:
@@ -139,7 +139,7 @@ Date, Workout Name, Duration, Exercise Name, Set Order, Weight, Reps, Distance, 
 
 ### 2. Tell it about yourself
 
-Edit `src/gym_buddy/sandbox/data/personal_profile.md` with your name, age, how often you train and what you're working towards. The writer uses this to make the advice personal.
+Edit `sample_data/personal_profile.md` with your name, age, how often you train and what you're working towards. The writer uses this to make the advice personal.
 
 ### 3. Install
 
@@ -161,7 +161,6 @@ Create a `.env` file in the project root:
 
 ```env
 DEEPSEEK_API_KEY=your-key
-SERPER_API_KEY=your-key
 ```
 
 ### 6. Run it
@@ -175,7 +174,7 @@ uv run app.py
 Open the local URL Gradio prints, ask a question, and wait a few minutes while the agents crunch your numbers.
 
 > [!NOTE]
-> `SANDBOX_DIR` in `src/gym_buddy/tools/sandbox_tools.py` is an absolute path. Update it if you clone the project somewhere else.
+> Each run works in its own folder under `runs/`, which is deleted when the run ends. Set `GYM_BUDDY_RUNS_DIR` in `.env` to put run folders somewhere else; Docker must be able to mount that path.
 
 ---
 
@@ -188,19 +187,24 @@ gym_buddy/
 │   ├── Dockerfile                # Sandbox image (python:3.13-slim, non-root user)
 │   └── requirements.txt          # pandas, numpy, scipy, matplotlib…
 ├── static/                       # UI styling and background animation
+├── sample_data/                  # Example user data the Gradio app uses
+│   ├── strong_workouts.csv
+│   └── personal_profile.md       # Who you are and your goals
+├── runs/                         # One temporary workspace per run (git-ignored)
+│   └── <run id>/
+│       ├── data/                 # 🔒 Read-only: the user's CSV + muscle_groups.py
+│       ├── muscle_map.json       # This run's copy; the analyst may add machines
+│       ├── code/                 # Analysis scripts
+│       └── output/               # facts.json and report.md
 └── src/gym_buddy/
     ├── agent.py                  # Writer, analyst and checker, plus the report flow
-    ├── tools/
-    │   └── sandbox_tools.py      # File and Docker tools the agents use
-    └── sandbox/                  # The agents' workspace
-        ├── data/                 # 🔒 Read-only inputs
-        │   ├── strong_workouts.csv
-        │   ├── data_profile.md       # Describes the CSV so the analyst skips exploring it
-        │   ├── personal_profile.md   # Who you are and your goals
-        │   └── muscle_groups.py      # Muscle groups and push/pull/legs regions
-        ├── muscle_map.json       # Exercise → primary/secondary muscles
-        ├── code/                 # Analysis scripts (reset every run)
-        └── output/               # facts.json and report.md (reset every run)
+    ├── assets/                   # Shared by every run, never written to
+    │   ├── data_profile.md       # Describes the CSV so the analyst skips exploring it
+    │   ├── muscle_groups.py      # Muscle groups and push/pull/legs regions
+    │   └── muscle_map.json       # Exercise → primary/secondary muscles
+    └── tools/
+        ├── sandbox_tools.py      # File and Docker tools, built per run workspace
+        └── search_tools.py       # Web search (unused by the report flow; needs SERPER_API_KEY)
 ```
 
 ---

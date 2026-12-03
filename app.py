@@ -5,7 +5,6 @@ Run from the project root (Docker must be running for the analyst's sandbox):
 """
 
 import logging
-import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +34,11 @@ HERO = """
 # specks in background.js.
 STATIC = Path(__file__).parent / "static"
 
+# Until users can upload their own data, every report uses the sample data.
+SAMPLE_DATA = Path(__file__).parent / "sample_data"
+SAMPLE_CSV = SAMPLE_DATA / "strong_workouts.csv"
+SAMPLE_PROFILE = (SAMPLE_DATA / "personal_profile.md").read_text()
+
 HEAD = (
     '<link rel="preconnect" href="https://fonts.googleapis.com">'
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
@@ -51,14 +55,11 @@ THEME = gr.themes.Base(
 )
 
 
-def save_for_download(report: Path) -> str:
-    """Copy the report to a temp file with a readable name.
-
-    The next run empties the sandbox, so the download must not point into it.
-    """
+def save_for_download(report: str) -> str:
+    """Write the report to a temp file with a readable name, for the download button."""
     folder = Path(tempfile.mkdtemp(prefix="gym-buddy-"))
     target = folder / f"gym-report-{datetime.now():%Y-%m-%d-%H%M}.md"
-    shutil.copy(report, target)
+    target.write_text(report)
     return str(target)
 
 
@@ -97,7 +98,7 @@ with gr.Blocks(title="Gym Buddy") as demo:
         }
 
         try:
-            reply, report_path = await generate_report(text)
+            reply, report_md = await generate_report(text, SAMPLE_CSV, SAMPLE_PROFILE)
         except Exception as error:
             logging.exception("Report run failed")
             yield {
@@ -111,10 +112,10 @@ with gr.Blocks(title="Gym Buddy") as demo:
 
         # No report means the agent answered in chat instead (e.g. it asked a
         # clarifying question). Show that reply, with nothing to download.
-        if report_path is None:
+        if report_md is None:
             body, file = reply, None
         else:
-            body, file = report_path.read_text(), save_for_download(report_path)
+            body, file = report_md, save_for_download(report_md)
 
         yield {
             status: gr.Markdown(visible=False),
@@ -124,14 +125,15 @@ with gr.Blocks(title="Gym Buddy") as demo:
             generate: gr.Button("Generate report", interactive=True),
         }
 
-    # Runs share the sandbox's output/ folder, so only one may run at a time.
+    # Each run has its own workspace, so runs can overlap. The limit caps how
+    # many Docker sandboxes and LLM runs go at once; the rest wait in the queue.
     # Both triggers are one event, so they share that limit.
     gr.on(
         triggers=[generate.click, question.submit],
         fn=run,
         inputs=question,
         outputs=[status, card, report, download, generate],
-        concurrency_limit=1,
+        concurrency_limit=4,
         show_progress="minimal",
     )
 
