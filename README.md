@@ -216,13 +216,26 @@ Run a single server process (no `--workers`): the queue and the clean-up at star
 > [!NOTE]
 > Each run works in its own folder under `runs/`, which is deleted when the run ends. Set `GYM_BUDDY_RUNS_DIR` in `.env` to put run folders somewhere else; Docker must be able to mount that path.
 
+### 8. Run the web app
+
+With the API running, start the Next.js frontend in `web/`:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+It needs `web/.env.local` with your Clerk keys and `NEXT_PUBLIC_API_URL=http://localhost:8000`; see [web/README.md](web/README.md). Open http://localhost:3000, sign in, upload your Strong CSV and ask away.
+
 ---
 
 ## 📁 Project structure
 
 ```
 gym_buddy/
-├── app.py                        # Gradio web UI
+├── app.py                        # Gradio web UI (the original single-user app)
+├── web/                          # Next.js frontend: Clerk sign-in, uploads, reports
 ├── docker/
 │   ├── Dockerfile                # Sandbox image (python:3.13-slim, non-root user)
 │   └── requirements.txt          # pandas, numpy, scipy, matplotlib…
@@ -260,7 +273,9 @@ gym_buddy/
 | Agents | LangChain `create_agent` and LangGraph checkpointing |
 | Model | DeepSeek |
 | Analysis | pandas inside a Docker container |
-| UI | Gradio |
+| Backend | FastAPI, SQLite |
+| Sign-in | Clerk |
+| UI | Next.js (and the original Gradio app) |
 | Packaging | uv |
 
 ---
