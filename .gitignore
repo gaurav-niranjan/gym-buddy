@@ -6,6 +6,7 @@ dist/
 wheels/
 *.egg-info
 .vscode/
+.claude
 
 # Per-run agent workspaces
 runs/
@@ -20,6 +21,7 @@ traces
 
 # Virtual environments
 .venv
+web/.env.local
 
 #Environment variables
 .env
